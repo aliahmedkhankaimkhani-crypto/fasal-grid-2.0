@@ -1,11 +1,290 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Document</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fasal Grid – Live Satellite Crop Monitor</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{--bg:#0f1a14;--panel:#16251c;--line:#27402f;--text:#e8f1ea;--muted:#8fa79a;--accent:#7bd36b;--warn:#f0b24a}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  header{display:flex;align-items:center;justify-content:space-between;padding:14px 22px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap;gap:10px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:22px;letter-spacing:.3px}
+  .logo svg{width:30px;height:30px}
+  .logo small{display:block;font-size:11px;font-weight:400;color:var(--muted);letter-spacing:0}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  select,input[type=date],button{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px}
+  button{cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button.on{background:var(--accent);color:#0b1a0f;border-color:var(--accent);font-weight:600}
+  main{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;padding:16px 22px}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  #map{height:560px;border-radius:12px;border:1px solid var(--line)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .card h2{margin:0 0 10px;font-size:15px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+  .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .stat{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+  .stat b{display:block;font-size:22px}
+  .stat span{font-size:12px;color:var(--muted)}
+  .status{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:600;background:#22402a;color:var(--accent)}
+  .status.warn{background:#46361a;color:var(--warn)}
+  .chart{width:100%;height:150px}
+  .legend{display:flex;height:10px;border-radius:5px;margin:6px 0 2px}
+  .legend-labels{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
+  .muted{color:var(--muted);font-size:13px;line-height:1.5}
+  footer{padding:10px 22px 24px;color:var(--muted);font-size:12px;line-height:1.6}
+  a{color:var(--accent)}
+  .gridlabel{background:transparent;border:0;box-shadow:none;color:#fff;font-weight:700;font-size:11px;text-shadow:0 0 3px #000}
+</style>
 </head>
 <body>
-    <h1>Hello, World!</h1>
+<header>
+  <div class="logo">
+    <svg viewBox="0 0 32 32" fill="none" stroke="#7bd36b" stroke-width="2"><rect x="3" y="3" width="26" height="26" rx="4"/><path d="M3 11.7h26M3 20.3h26M11.7 3v26M20.3 3v26" stroke-opacity=".5"/><path d="M16 25v-9m0 0c0-3 2-5 5-5 0 3-2 5-5 5zm0 2c0-2-1.5-4-4-4 0 2 1.5 4 4 4z" fill="#7bd36b"/></svg>
+    <div>Fasal Grid<small>فصل گرڈ · Live satellite crop intelligence</small></div>
+  </div>
+  <div class="controls">
+    <select id="layer">
+      <option value="ndvi">Crop health (NDVI)</option>
+      <option value="true">True colour</option>
+      <option value="lst">Land surface temperature</option>
+      <option value="rain">Rainfall rate (IMERG)</option>
+    </select>
+    <input type="date" id="date">
+    <button id="gridBtn" class="on">Soil moisture grid</button>
+    <select id="region">
+      <option value="30.9,73.5,7">Punjab, Pakistan</option>
+      <option value="25.8,68.8,7">Sindh, Pakistan</option>
+      <option value="33.7,73.0,8">Islamabad / Potohar</option>
+      <option value="30.9,75.8,7">Punjab, India</option>
+      <option value="26.8,82.0,6">Indo-Gangetic Plain</option>
+      <option value="30.5,31.0,7">Nile Delta, Egypt</option>
+      <option value="-1.5,36.8,6">Kenya</option>
+      <option value="41.5,-93.5,6">US Corn Belt</option>
+    </select>
+  </div>
+</header>
+
+<main>
+  <div>
+    <div id="map"></div>
+    <div class="card" style="margin-top:16px">
+      <h2>Map legend</h2>
+      <div id="legendBox"></div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Field point</h2>
+      <div id="loc" class="muted">Click anywhere on the map to pull NASA satellite-derived data for that spot.</div>
+      <div style="margin-top:10px"><span id="verdict" class="status" style="display:none"></span></div>
+    </div>
+
+    <div class="card">
+      <h2>Last 30 days (averages)</h2>
+      <div class="stats">
+        <div class="stat"><b id="sTemp">–</b><span>Avg temperature (°C)</span></div>
+        <div class="stat"><b id="sRain">–</b><span>Total rainfall (mm)</span></div>
+        <div class="stat"><b id="sSun">–</b><span>Solar radiation (kWh/m²/day)</span></div>
+        <div class="stat"><b id="sSoil">–</b><span>Root-zone soil wetness (0–1)</span></div>
+      </div>
+    </div>
+
+    <div class="card"><h2>Daily temperature (°C)</h2><svg id="cTemp" class="chart"></svg></div>
+    <div class="card"><h2>Daily rainfall (mm)</h2><svg id="cRain" class="chart"></svg></div>
+    <div class="card"><h2>Root-zone soil wetness</h2><svg id="cSoil" class="chart"></svg></div>
+  </div>
+</main>
+
+<footer>
+  <b>Data sources (live, fetched in your browser):</b> map imagery from
+  <a href="https://earthdata.nasa.gov/gibs" target="_blank" rel="noopener">NASA GIBS</a> (MODIS Terra true colour, NDVI, land surface temperature; GPM IMERG rainfall).
+  Point and grid data from <a href="https://power.larc.nasa.gov/" target="_blank" rel="noopener">NASA POWER</a> (satellite and model-derived, about 0.5° resolution, a few days latency).
+  Soil wetness is a model estimate informed by satellite observations. Guidance shown is indicative only, not agronomic advice.
+  Open this file from your computer or any web server; internet access is required.
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const map = L.map('map',{worldCopyJump:true}).setView([30.9,73.5],7);
+
+// Basemap (labels/context)
+L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{
+  attribution:'© OpenStreetMap contributors © CARTO',maxZoom:18
+}).addTo(map);
+
+const GIBS = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/';
+const layers = {
+  ndvi:{id:'MODIS_Terra_NDVI_8Day',matrix:'GoogleMapsCompatible_Level9',ext:'png',zoom:9,
+        grad:'linear-gradient(90deg,#8b5a2b,#d9c27a,#b6d957,#4caf50,#0b6623)',labels:['Bare / stressed','Sparse','Healthy crop'],
+        text:'NDVI from MODIS (8-day composite). Greener = denser, healthier vegetation.'},
+  true:{id:'MODIS_Terra_CorrectedReflectance_TrueColor',matrix:'GoogleMapsCompatible_Level9',ext:'jpg',zoom:9,
+        grad:'linear-gradient(90deg,#222,#888,#fff)',labels:['Dark','Natural colour','Bright'],
+        text:'Daily true-colour imagery from MODIS Terra. Clouds may hide the ground.'},
+  lst:{id:'MODIS_Terra_Land_Surface_Temp_Day',matrix:'GoogleMapsCompatible_Level7',ext:'png',zoom:7,
+        grad:'linear-gradient(90deg,#3b4cc0,#8db0fe,#f7f7f7,#f4987a,#b40426)',labels:['Cool','Moderate','Hot'],
+        text:'Daytime land surface temperature from MODIS. Useful for heat stress detection.'},
+  rain:{id:'IMERG_Precipitation_Rate',matrix:'GoogleMapsCompatible_Level6',ext:'png',zoom:6,
+        grad:'linear-gradient(90deg,#c6e3ff,#4aa3ff,#2d5be0,#8a2be2,#d6006e)',labels:['Light','Moderate','Heavy'],
+        text:'Satellite rainfall rate from NASA GPM IMERG (about 30 min composites).'}
+};
+
+let satLayer = null;
+const dateInput = document.getElementById('date');
+const fmt = d => d.toISOString().slice(0,10);
+const today = new Date();
+const defaultDate = new Date(today.getTime() - 2*86400000); // satellite products lag ~1-2 days
+dateInput.value = fmt(defaultDate);
+dateInput.max = fmt(today);
+
+function updateLayer(){
+  const key = document.getElementById('layer').value;
+  const L0 = layers[key];
+  let t = dateInput.value;
+  if(key==='rain') t += 'T12:00:00Z';
+  if(satLayer) map.removeLayer(satLayer);
+  const url = `${GIBS}${L0.id}/default/${t}/${L0.matrix}/{z}/{y}/{x}.${L0.ext}`;
+  satLayer = L.tileLayer(url,{opacity:key==='true'?1:0.75,maxNativeZoom:L0.zoom,maxZoom:14,
+    attribution:'Imagery: NASA EOSDIS GIBS'}).addTo(map);
+  satLayer.bringToFront();
+  document.getElementById('legendBox').innerHTML =
+    `<div class="legend" style="background:${L0.grad}"></div>
+     <div class="legend-labels">${L0.labels.map(l=>`<span>${l}</span>`).join('')}</div>
+     <p class="muted" style="margin:10px 0 0">${L0.text}</p>`;
+}
+document.getElementById('layer').onchange = updateLayer;
+dateInput.onchange = updateLayer;
+document.getElementById('region').onchange = e=>{
+  const [la,lo,z] = e.target.value.split(',').map(Number);
+  map.setView([la,lo],z);
+};
+updateLayer();
+
+// ---------- NASA POWER ----------
+const ymd = d => fmt(d).replace(/-/g,'');
+async function power(lat,lon,params,days){
+  const end = new Date(Date.now()-3*86400000);
+  const start = new Date(end.getTime()-(days-1)*86400000);
+  const url = `https://power.larc.nasa.gov/api/temporal/daily/point?parameters=${params}&community=AG&longitude=${lon.toFixed(3)}&latitude=${lat.toFixed(3)}&start=${ymd(start)}&end=${ymd(end)}&format=JSON`;
+  const r = await fetch(url);
+  if(!r.ok) throw new Error('NASA POWER error '+r.status);
+  const j = await r.json();
+  return j.properties.parameter;
+}
+const clean = obj => Object.entries(obj).map(([k,v])=>({date:k,v:v})).filter(o=>o.v>-900);
+const avg = a => a.length ? a.reduce((s,o)=>s+o.v,0)/a.length : NaN;
+const sum = a => a.reduce((s,o)=>s+o.v,0);
+
+// ---------- Mini charts ----------
+function lineChart(svgId,data,color,bar=false){
+  const svg = document.getElementById(svgId);
+  const W=400,H=150,p={l:34,r:8,t:8,b:20};
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  if(!data.length){svg.innerHTML='<text x="10" y="20" fill="#8fa79a" font-size="12">No data</text>';return}
+  const vals=data.map(d=>d.v);
+  let mn=bar?0:Math.min(...vals), mx=Math.max(...vals);
+  if(mx===mn) mx=mn+1;
+  const x=i=>p.l+(W-p.l-p.r)*(data.length===1?0.5:i/(data.length-1));
+  const y=v=>p.t+(H-p.t-p.b)*(1-(v-mn)/(mx-mn));
+  let out='';
+  for(let i=0;i<=3;i++){
+    const v=mn+(mx-mn)*i/3, yy=y(v);
+    out+=`<line x1="${p.l}" x2="${W-p.r}" y1="${yy}" y2="${yy}" stroke="#27402f"/>
+          <text x="${p.l-4}" y="${yy+4}" fill="#8fa79a" font-size="10" text-anchor="end">${v.toFixed(v<10?1:0)}</text>`;
+  }
+  if(bar){
+    const bw=(W-p.l-p.r)/data.length*0.7;
+    data.forEach((d,i)=>{out+=`<rect x="${x(i)-bw/2}" y="${y(d.v)}" width="${bw}" height="${H-p.b-y(d.v)}" fill="${color}"/>`});
+  } else {
+    out+=`<polyline fill="none" stroke="${color}" stroke-width="2" points="${data.map((d,i)=>x(i)+','+y(d.v)).join(' ')}"/>`;
+  }
+  const f=s=>s.slice(6)+'/'+s.slice(4,6);
+  out+=`<text x="${p.l}" y="${H-4}" fill="#8fa79a" font-size="10">${f(data[0].date)}</text>
+        <text x="${W-p.r}" y="${H-4}" fill="#8fa79a" font-size="10" text-anchor="end">${f(data[data.length-1].date)}</text>`;
+  svg.innerHTML=out;
+}
+
+// ---------- Point query ----------
+let marker=null;
+map.on('click',async e=>{
+  const {lat,lng}=e.latlng;
+  if(marker) map.removeLayer(marker);
+  marker=L.circleMarker([lat,lng],{radius:7,color:'#7bd36b',fillColor:'#7bd36b',fillOpacity:.5}).addTo(map);
+  const loc=document.getElementById('loc');
+  loc.textContent=`Loading data for ${lat.toFixed(3)}°, ${lng.toFixed(3)}° …`;
+  try{
+    const P=await power(lat,lng,'T2M,PRECTOTCORR,ALLSKY_SFC_SW_DWN,GWETROOT',30);
+    const t=clean(P.T2M), r=clean(P.PRECTOTCORR), s=clean(P.ALLSKY_SFC_SW_DWN), w=clean(P.GWETROOT);
+    loc.innerHTML=`<b>${lat.toFixed(3)}°, ${lng.toFixed(3)}°</b><br>NASA POWER cell · ${t.length} days of data`;
+    const set=(id,v,d=1)=>document.getElementById(id).textContent=isNaN(v)?'–':v.toFixed(d);
+    set('sTemp',avg(t)); set('sRain',sum(r)); set('sSun',avg(s),2); set('sSoil',avg(w),2);
+    lineChart('cTemp',t,'#f0b24a'); lineChart('cRain',r,'#4aa3ff',true); lineChart('cSoil',w,'#7bd36b');
+    // simple indicative verdict
+    const soil=avg(w), temp=avg(t), v=document.getElementById('verdict');
+    let msg='Conditions look balanced', warn=false;
+    if(soil<0.3){msg='Dry root zone – consider irrigation';warn=true}
+    else if(soil>0.8){msg='Very wet – watch for waterlogging / disease';warn=true}
+    else if(temp>35){msg='High heat stress risk';warn=true}
+    v.textContent=msg; v.className='status'+(warn?' warn':''); v.style.display='inline-block';
+  }catch(err){
+    loc.textContent='Could not load data: '+err.message+'. Check your internet connection and try again.';
+  }
+});
+
+// ---------- Soil moisture grid ----------
+const gridGroup=L.layerGroup().addTo(map);
+let gridOn=true, gridTimer=null;
+const gridBtn=document.getElementById('gridBtn');
+gridBtn.onclick=()=>{
+  gridOn=!gridOn; gridBtn.classList.toggle('on',gridOn);
+  if(gridOn) drawGrid(); else gridGroup.clearLayers();
+};
+function soilColor(v){
+  // dry (brown) -> wet (blue)
+  const stops=[[0,[160,100,40]],[0.35,[220,190,90]],[0.6,[90,180,110]],[1,[40,110,230]]];
+  for(let i=1;i<stops.length;i++){
+    if(v<=stops[i][0]){
+      const [a,ca]=stops[i-1],[b,cb]=stops[i], f=(v-a)/(b-a);
+      return `rgb(${ca.map((c,k)=>Math.round(c+(cb[k]-c)*f)).join(',')})`;
+    }
+  }
+  return 'rgb(40,110,230)';
+}
+const cache={};
+async function cellValue(lat,lon){
+  const key=lat+','+lon;
+  if(key in cache) return cache[key];
+  const P=await power(lat,lon,'GWETROOT',7);
+  cache[key]=avg(clean(P.GWETROOT));
+  return cache[key];
+}
+async function drawGrid(){
+  if(!gridOn) return;
+  gridGroup.clearLayers();
+  const c=map.getCenter();
+  const step=0.5; // POWER's native cell size
+  const baseLat=Math.floor(c.lat/step)*step+step/2;
+  const baseLon=Math.floor(c.lng/step)*step+step/2;
+  const jobs=[];
+  for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){
+    const la=+(baseLat+i*step).toFixed(2), lo=+(baseLon+j*step).toFixed(2);
+    jobs.push((async()=>{
+      try{
+        const v=await cellValue(la,lo);
+        if(isNaN(v)||!gridOn) return;
+        L.rectangle([[la-step/2,lo-step/2],[la+step/2,lo+step/2]],
+          {color:'#fff',weight:1,fillColor:soilColor(v),fillOpacity:.45})
+          .bindTooltip(v.toFixed(2),{permanent:true,direction:'center',className:'gridlabel'})
+          .addTo(gridGroup);
+      }catch(e){}
+    })());
+  }
+  await Promise.all(jobs);
+}
+map.on('moveend',()=>{clearTimeout(gridTimer);gridTimer=setTimeout(drawGrid,900)});
+drawGrid();
+</script>
 </body>
 </html>
